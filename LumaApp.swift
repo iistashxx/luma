@@ -89,20 +89,74 @@ final class Store: NSObject, ObservableObject, WKNavigationDelegate, WKScriptMes
 struct Client: UIViewRepresentable {
     let store: Store
     let address: URL
+    let edges: EdgeInsets
+    final class Coordinator {
+        var metrics = ""
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    // Only the background extends under the sensors and home indicator.
+    private var updateInsets: String {
+        let bottom = edges.bottom > 72 ? 0 : Int(edges.bottom.rounded(.up))
+        return """
+        (() => {
+          const root = document.documentElement.style;
+          root.setProperty('--lm-top','\(Int(edges.top.rounded(.up)))px');
+          root.setProperty('--lm-bottom','\(bottom)px');
+          root.setProperty('--lm-left','\(Int(edges.leading.rounded(.up)))px');
+          root.setProperty('--lm-right','\(Int(edges.trailing.rounded(.up)))px');
+        })();
+        """
+    }
+    private var layout: String {
+        """
+        (() => {
+          const style = document.createElement('style');
+          style.id = 'luma-safe-layout';
+          style.textContent = `
+            :root {
+              --lt:max(var(--lm-top,0px),env(safe-area-inset-top,0px));
+              --lb:max(var(--lm-bottom,0px),env(safe-area-inset-bottom,0px));
+              --ll:max(var(--lm-left,0px),env(safe-area-inset-left,0px));
+              --lr:max(var(--lm-right,0px),env(safe-area-inset-right,0px));
+            }
+            .nativeBar #app{padding:var(--lt) var(--lr) 0 var(--ll)}
+            .nativeBar aside{padding-bottom:calc(80px + var(--lb))}
+            .nativeBar footer{padding-bottom:max(10px,var(--lb))}
+            .nativeBar main:has(footer[hidden]){padding-bottom:var(--lb)}
+            .nativeBar .welcome #welcomeTop{top:calc(12px + var(--lt));left:calc(18px + var(--ll));right:calc(18px + var(--lr))}
+            .nativeBar #overlay{padding:calc(14px + var(--lt)) calc(14px + var(--lr)) calc(14px + var(--lb)) calc(14px + var(--ll))}
+            .nativeBar .welcome #overlay{padding-top:calc(78px + var(--lt))}
+            @media(max-height:560px){.nativeBar .welcome #overlay{padding-top:calc(16px + var(--lt))}}
+          `;
+          document.head.appendChild(style);
+        })();
+        """
+    }
     func makeUIView(context: Context) -> WKWebView {
         let c = WKWebViewConfiguration()
         c.userContentController.add(store,name:"luma")
+        context.coordinator.metrics = updateInsets
+        c.userContentController.addUserScript(WKUserScript(source: updateInsets + "\n" + layout,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         c.allowsInlineMediaPlayback = true
         c.mediaTypesRequiringUserActionForPlayback = []
         let w = WKWebView(frame:.zero,configuration:c)
         store.web = w
         w.navigationDelegate = store
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.scrollView.backgroundColor = .clear
+        w.underPageBackgroundColor = .clear
         w.scrollView.contentInsetAdjustmentBehavior = .never
         w.load(URLRequest(url:address,timeoutInterval:22))
         return w
     }
-    func updateUIView(_ uiView: WKWebView,context: Context) {}
-    static func dismantleUIView(_ uiView: WKWebView,coordinator: ()) {
+    func updateUIView(_ uiView: WKWebView,context: Context) {
+        guard context.coordinator.metrics != updateInsets else { return }
+        context.coordinator.metrics = updateInsets
+        uiView.evaluateJavaScript(updateInsets, completionHandler: nil)
+    }
+    static func dismantleUIView(_ uiView: WKWebView,coordinator: Coordinator) {
         uiView.configuration.userContentController.removeScriptMessageHandler(forName:"luma")
         uiView.navigationDelegate = nil
     }
@@ -122,7 +176,13 @@ struct Home: View {
     var body: some View {
         ZStack(alignment:.bottom) {
             if let url = store.address {
-                Client(store:store,address:url).id(url)
+                (store.dark ? Color(red:0.082,green:0.078,blue:0.098) : Color(red:1,green:0.984,blue:1))
+                    .ignoresSafeArea()
+                GeometryReader { proxy in
+                    Client(store:store,address:url,edges:proxy.safeAreaInsets)
+                        .id(url)
+                        .ignoresSafeArea(.container, edges: .all)
+                }
                 if store.loading {
                     ProgressView("Подключаемся к Luma…")
                         .padding(22).glassEffect(.regular, in: RoundedRectangle(cornerRadius: 26))
