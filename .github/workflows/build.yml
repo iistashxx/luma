@@ -1,0 +1,91 @@
+name: Luma Native
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Что собрать
+        type: choice
+        required: true
+        default: ios
+        options: [ios, android, both]
+      mac:
+        description: Mac для сборки IPA
+        type: choice
+        required: true
+        default: macos-15
+        options: [macos-15, macos-26, macos-26-intel]
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    if: github.event_name == 'push' || inputs.platform == 'both' || inputs.platform == 'android'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: luma-android-${{ github.ref }}
+      cancel-in-progress: true
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.13'
+      - name: Android SDK
+        run: |
+          if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          fi
+      - name: Assemble native APK
+        run: bash build.sh android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Luma-Android
+          path: build/Luma.apk
+          compression-level: 0
+          if-no-files-found: error
+
+  ios:
+    if: github.event_name == 'push' || inputs.platform == 'both' || inputs.platform == 'ios'
+    runs-on: ${{ inputs.mac || 'macos-15' }}
+    concurrency:
+      group: luma-ios-${{ github.ref }}
+      cancel-in-progress: true
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select Xcode 26 and check iPhone SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.3.app/Contents/Developer ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK $sdk"
+          if [[ "${sdk%%.*}" -lt 26 ]]; then
+            echo "::error::Luma requires the iOS 26 SDK. Retry with macos-26."
+            exit 1
+          fi
+      - name: Assemble unsigned IPA
+        run: bash build.sh ios
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Luma-iOS
+          path: build/Luma.ipa
+          compression-level: 0
+          if-no-files-found: error
