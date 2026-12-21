@@ -1,0 +1,53 @@
+name: Luma Native
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+permissions:
+  contents: read
+concurrency:
+  group: luma-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Android SDK
+        run: |
+          if [ ! -f "$ANDROID_HOME/platforms/android-36/android.jar" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36"
+          fi
+      - name: Assemble native APK
+        run: bash build.sh android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Luma-Android
+          path: build/Luma.apk
+          compression-level: 0
+          if-no-files-found: error
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Assemble unsigned IPA
+        run: bash build.sh ios
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Luma-iOS
+          path: build/Luma.ipa
+          compression-level: 0
+          if-no-files-found: error
